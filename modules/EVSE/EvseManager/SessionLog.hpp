@@ -10,6 +10,7 @@
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 namespace module {
 /*
@@ -56,6 +57,12 @@ private:
     // threads; std::ofstream::operator<< is not thread-safe.
     std::mutex output_mutex;
     std::function<void(nlohmann::json data)> mqtt;
+
+    /**
+     * Looping V2G phases already copied to the station log in this session.
+     * The key is the message id, so Req and Res each appear once.
+     */
+    std::unordered_set<std::string> mirrored_v2g;
 };
 
 extern SessionLog session_log;

@@ -2428,9 +2428,12 @@ void EvseManager::powersupply_DC_off() {
 
 bool EvseManager::wait_powersupply_DC_voltage_reached(double target_voltage) {
     // wait until the voltage has rised to the target value
+    // 15s: dual-connector Modbus reconfig + ramp can exceed the previous 10s hard limit
     Timeout timeout;
-    timeout.start(10s);
+    timeout.start(15s);
     bool voltage_ok = false;
+    int telemetry_misses = 0;
+    constexpr int kMaxTelemetryMisses = 3;
     while (not timeout.reached()) {
         if (cable_check_should_exit()) {
             EVLOG_warning << "Cancel cable check wait voltage reached";
@@ -2441,15 +2444,22 @@ bool EvseManager::wait_powersupply_DC_voltage_reached(double target_voltage) {
         }
         types::power_supply_DC::VoltageCurrent m;
         if (powersupply_measurement.wait_for(m, 2000ms)) {
+            telemetry_misses = 0;
             if (fabs(m.voltage_V - target_voltage) < 10) {
                 voltage_ok = true;
                 break;
             }
         } else {
-            EVLOG_info << "Did not receive voltage measurement from power supply within 2 seconds.";
-            power_supply_DC_charging_phase = types::power_supply_DC::ChargingPhase::Other;
-            powersupply_DC_off();
-            break;
+            ++telemetry_misses;
+            EVLOG_warning << "Did not receive voltage measurement from power supply within 2 seconds ("
+                          << telemetry_misses << "/" << kMaxTelemetryMisses << ").";
+            if (telemetry_misses >= kMaxTelemetryMisses) {
+                EVLOG_warning << "Aborting CableCheck wait: no power supply telemetry after " << kMaxTelemetryMisses
+                              << " consecutive attempts.";
+                power_supply_DC_charging_phase = types::power_supply_DC::ChargingPhase::Other;
+                powersupply_DC_off();
+                break;
+            }
         }
     }
     return voltage_ok;
@@ -2457,9 +2467,12 @@ bool EvseManager::wait_powersupply_DC_voltage_reached(double target_voltage) {
 
 bool EvseManager::wait_powersupply_DC_below_voltage(double target_voltage) {
     // wait until the voltage is below the target voltage
+    // 15s: matches wait_powersupply_DC_voltage_reached (dual-connector margin)
     Timeout timeout;
-    timeout.start(10s);
+    timeout.start(15s);
     bool voltage_ok = false;
+    int telemetry_misses = 0;
+    constexpr int kMaxTelemetryMisses = 3;
     while (not timeout.reached()) {
         if (cable_check_should_exit()) {
             EVLOG_warning << "Cancel cable check wait below voltage";
@@ -2470,15 +2483,22 @@ bool EvseManager::wait_powersupply_DC_below_voltage(double target_voltage) {
         }
         types::power_supply_DC::VoltageCurrent m;
         if (powersupply_measurement.wait_for(m, 2000ms)) {
+            telemetry_misses = 0;
             if (m.voltage_V < target_voltage) {
                 voltage_ok = true;
                 break;
             }
         } else {
-            EVLOG_info << "Did not receive voltage measurement from power supply within 2 seconds.";
-            power_supply_DC_charging_phase = types::power_supply_DC::ChargingPhase::Other;
-            powersupply_DC_off();
-            break;
+            ++telemetry_misses;
+            EVLOG_warning << "Did not receive voltage measurement from power supply within 2 seconds ("
+                          << telemetry_misses << "/" << kMaxTelemetryMisses << ").";
+            if (telemetry_misses >= kMaxTelemetryMisses) {
+                EVLOG_warning << "Aborting CableCheck wait: no power supply telemetry after " << kMaxTelemetryMisses
+                              << " consecutive attempts.";
+                power_supply_DC_charging_phase = types::power_supply_DC::ChargingPhase::Other;
+                powersupply_DC_off();
+                break;
+            }
         }
     }
     return voltage_ok;

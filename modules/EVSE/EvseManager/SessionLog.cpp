@@ -11,6 +11,7 @@
 #include <everest/helpers/helpers.hpp>
 #include <filesystem>
 #include <optional>
+#include <string_view>
 #include <utils/date.hpp>
 
 #include <boost/algorithm/string.hpp>
@@ -84,6 +85,8 @@ std::optional<std::filesystem::path> SessionLog::startSession(const std::string&
         fnhtml = logpath / "incomplete-eventlog.html";
         fn_complete = logpath / "eventlog.csv";
         fnhtml_complete = logpath / "eventlog.html";
+
+        mirrored_v2g.clear();
 
         try {
             logfile_csv.open(fn);
@@ -190,6 +193,26 @@ void SessionLog::output(unsigned int typ, bool iso15118, const std::string& msg,
             xml_pretty = v2g.to_json();
         }
 
+        // One Req and one Res per looping phase. Later copies stay in the session file.
+        // PowerDelivery is not in this list: the same id marks both the start and the stop of energy transfer.
+        bool mirror = true;
+        if (msg.rfind("Isolation measurement Ok", 0) == 0) {
+            mirror = false;
+        } else {
+            static constexpr std::string_view kOnce[] = {
+                "V2G CableCheck",     "V2G PreCharge",   "V2G CurrentDemand", "V2G WeldingDetection",
+                "V2G DcCableCheck",   "V2G DcPreCharge", "V2G DcChargeLoop",  "V2G DcWeldingDetection",
+                "V2G ChargingStatus", "V2G AcChargeLoop",
+            };
+            for (const std::string_view prefix : kOnce) {
+                if (msg.rfind(prefix, 0) != 0) {
+                    continue;
+                }
+                mirror = mirrored_v2g.insert(msg).second;
+                break;
+            }
+        }
+
         // output to EVerest log
         std::string log = msg;
         std::string origin, target;
@@ -199,16 +222,22 @@ void SessionLog::output(unsigned int typ, bool iso15118, const std::string& msg,
         if (typ == 0) {
             origin = "EVSE";
             target = "CAR";
-            EVLOG_info << "\033[1;34mEVSE " << (iso15118 ? "ISO" : "IEC") << " " << log << "\033[1;0m";
+            if (mirror) {
+                EVLOG_info << "\033[1;34mEVSE " << (iso15118 ? "ISO" : "IEC") << " " << log << "\033[1;0m";
+            }
         } else if (typ == 1) {
             origin = "CAR";
             target = "EVSE";
-            EVLOG_info << "                                    \033[1;33mCAR " << (iso15118 ? "ISO" : "IEC") << " "
-                       << log << "\033[1;0m";
+            if (mirror) {
+                EVLOG_info << "                                    \033[1;33mCAR " << (iso15118 ? "ISO" : "IEC") << " "
+                           << log << "\033[1;0m";
+            }
         } else {
             origin = "SYS";
             target = "";
-            EVLOG_info << "SYS  " << msg;
+            if (mirror) {
+                EVLOG_info << "SYS  " << msg;
+            }
         }
 
         // output to session log file
